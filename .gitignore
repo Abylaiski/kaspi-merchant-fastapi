@@ -1,0 +1,33 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment
+venv/
+.venv/
+
+# Environment variables
+.env
+
+# VS Code settings
+.vscode/
+
+# PyCharm settings
+.idea/
+
+# macOS system files
+.DS_Store
+
+# Test coverage reports
+htmlcov/
+.coverage
+.coverage.*
+
+# Python build artifacts
+build/
+dist/
+*.egg-info/
+
+# Logs
+*.log
