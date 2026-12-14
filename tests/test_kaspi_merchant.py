@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+import json
 import xml.etree.ElementTree as ET
 import httpx
 import pytest
@@ -6,7 +8,8 @@ from fastapi.testclient import TestClient
 from kaspi_merchant.api import JSON_API_MEDIA_TYPE, KaspiMerchantAPI
 from kaspi_merchant.clearing import LedgerEntry, classify_payment_rail, reconcile_knp_ledger
 from kaspi_merchant.main import app, get_api
-from kaspi_merchant.models.enums import AcquiringRail
+from kaspi_merchant.models.enums import AcquiringRail, OrdersState
+from kaspi_merchant.sla import PendingReturnItem, SlaHealthRequest, evaluate_sla_health
 from kaspi_merchant.smart_pos import KaspiSmartPosClient, SmartPosPaymentRequest, SmartPosRefundRequest
 from kaspi_merchant.xml_feed import StoreAvailability, XmlFeedRequest, XmlOfferItem, build_kaspi_xml_feed
 
@@ -141,7 +144,7 @@ def test_fastapi_endpoints_smoke():
     with TestClient(app) as client:
         r_health = client.get("/health")
         assert r_health.status_code == 200
-        assert r_health.json()["version"] == "2.0.0"
+        assert r_health.json()["version"] == "2.1.0"
 
         r_ref = client.get("/clearing/reference")
         assert r_ref.status_code == 200
@@ -166,3 +169,131 @@ def test_fastapi_endpoints_smoke():
         )
         assert r_xml.status_code == 200
         assert "<stockCount>2</stockCount>" in r_xml.text
+
+        r_sla = client.post(
+            "/analytics/sla-health",
+            json={
+                "total_orders": 100,
+                "merchant_cancelled_orders": 3,
+                "late_dispatch_orders": 4,
+                "defect_return_orders": 1,
+                "average_rating": 4.6,
+                "pending_returns": [{"order_code": "408841290", "hours_waiting": 75}],
+            },
+        )
+        assert r_sla.status_code == 200
+        data = r_sla.json()
+        assert data["overall_status"] == "CRITICAL_BAN_RISK"
+        assert "408841290" in data["overdue_return_codes"]
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_429_retry_with_retry_after():
+    attempts = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            return httpx.Response(429, headers={"Retry-After": "0"}, json={"error": "rate_limited"})
+        return httpx.Response(200, json={"data": [{"id": "ord-1"}]})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        api = KaspiMerchantAPI(
+            auth_token="tok",
+            max_retries=3,
+            base_backoff_sec=0.0,
+            client=mock_client,
+        )
+        res = await api.get_orders({"page[number]": 0})
+
+    assert attempts["count"] == 3
+    assert res["data"][0]["id"] == "ord-1"
+
+
+@pytest.mark.asyncio
+async def test_incremental_cursor_polling_deduplicates_across_pages():
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = request.url.params.get("page[number]")
+        if page == "0":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [{"id": "o1"}, {"id": "o2"}],
+                    "meta": {"pageCount": 2, "totalCount": 3},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"id": "o2"}, {"id": "o3"}],
+                "meta": {"pageCount": 2, "totalCount": 3},
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        api = KaspiMerchantAPI(auth_token="tok", base_backoff_sec=0.0, client=mock_client)
+        orders = await api.fetch_orders_since(
+            since=datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc),
+            state=OrdersState.NEW,
+            overlap_minutes=10,
+            page_size=2,
+        )
+
+    assert [o["id"] for o in orders] == ["o1", "o2", "o3"]
+
+
+@pytest.mark.asyncio
+async def test_accept_return_mutation_payload():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.read().decode())
+        return httpx.Response(200, json={"data": {"id": "ret-1"}})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        api = KaspiMerchantAPI(auth_token="tok", client=mock_client)
+        await api.accept_return(order_id="ret-1", order_code="408841290")
+
+    assert captured["body"]["data"]["attributes"]["status"] == "RETURN_ACCEPTED_BY_MERCHANT"
+    assert captured["body"]["data"]["attributes"]["code"] == "408841290"
+
+
+def test_sla_health_levels_ok_warning_critical():
+    ok = evaluate_sla_health(
+        SlaHealthRequest(
+            total_orders=200,
+            merchant_cancelled_orders=2,
+            late_dispatch_orders=5,
+            defect_return_orders=1,
+            average_rating=4.8,
+        )
+    )
+    assert ok.overall_status == "OK"
+    assert ok.alerts == []
+
+    warn = evaluate_sla_health(
+        SlaHealthRequest(
+            total_orders=100,
+            merchant_cancelled_orders=2,  # 2.0% -> warning
+            late_dispatch_orders=3,
+            defect_return_orders=0,
+            average_rating=4.5,
+            pending_returns=[PendingReturnItem(order_code="501", hours_waiting=50)],
+        )
+    )
+    assert warn.overall_status == "WARNING"
+    assert len(warn.alerts) == 2
+
+    crit = evaluate_sla_health(
+        SlaHealthRequest(
+            total_orders=100,
+            merchant_cancelled_orders=1,
+            late_dispatch_orders=11,  # 11% >= 10% -> critical
+            defect_return_orders=0,
+            average_rating=3.8,       # < 4.0 -> critical
+        )
+    )
+    assert crit.overall_status == "CRITICAL_BAN_RISK"

@@ -1,4 +1,4 @@
-# Kaspi.kz Merchant & Pay FastAPI Client (v2.0)
+# Kaspi.kz Merchant & Pay FastAPI Client (v2.1)
 
 Асинхронный FastAPI-сервис и Python SDK для интеграции с реальной экосистемой **Kaspi Магазина** и **Kaspi Pay**:
 - **Kaspi Merchant API v2** (`https://kaspi.kz/shop/api/v2`, формат `application/vnd.api+json`, аутентификация `X-Auth-Token`)
@@ -36,6 +36,11 @@ flowchart LR
 4. **Клиринг и эквайринг Kaspi Pay (`kaspi_merchant/clearing.py`, `POST /clearing/reconcile`, `GET /clearing/reference`):**
    - Раскладка выписки `pay.kaspi.kz/account` по трём юрлицам: **АО «KASPI BANK»** (`190`, `421`, `841`), **ТОО «Kaspi Pay»** (`851`), **АО «Kaspi.kz»** (`858`).
    - Расчёт чистой выручки и эффективной комиссии + маппинг 10 типов оплаты из `pay.kaspi.kz/sales` в 4 рельса (`CLOSED_LOOP_ON_US`, `BIOMETRIC_ALAQAN`, `INTERBANK_QR_NBK`, `OPEN_LOOP_IPS_CARD`).
+5. **Надёжность, возвраты и SLA-мониторинг v2.1 (`kaspi_merchant/sla.py`, `api.py`):**
+   - Автоматический retry с экспоненциальным backoff и поддержкой `Retry-After` на `429 Too Many Requests` и `502/503/504`.
+   - Безопасный инкрементальный polling `fetch_orders_since()` с 10-минутным перекрытием окна и дедупликацией по `order.id`.
+   - Поддержка возвратов (`GET /orders/returns/pending`, `POST /orders/{order_id}/accept-return`) и контроль 3-дневного дедлайна проверки возврата из Kaspi Postomat.
+   - `POST /analytics/sla-health` — оценка риска зоны «Плохо» / блокировки Магазина по официальным порогам (`отмены < 3%`, `просрочки < 10%`, `брак < 2%`, `рейтинг >= 4.0`).
 
 ---
 

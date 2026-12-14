@@ -17,6 +17,7 @@ from kaspi_merchant.clearing import (
 )
 from kaspi_merchant.models.enums import CancellationReason
 from kaspi_merchant.models.order_filter import OrdersFilterParams
+from kaspi_merchant.sla import SlaHealthReport, SlaHealthRequest, evaluate_sla_health
 from kaspi_merchant.xml_feed import XmlFeedRequest, build_kaspi_xml_feed
 
 load_dotenv()
@@ -39,7 +40,7 @@ app = FastAPI(
         "генерации XML-прайса (kaspishopping.xsd), локального Smart POS (:8080) "
         "и сверки клиринга Kaspi Pay по кодам КНП."
     ),
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
@@ -89,7 +90,7 @@ class CancelOrderRequest(OrderActionRequest):
 
 @app.get("/health", tags=["System"])
 async def health():
-    return {"status": "ok", "service": "kaspi-merchant-fastapi", "version": "2.0.0"}
+    return {"status": "ok", "service": "kaspi-merchant-fastapi", "version": "2.1.0"}
 
 
 # --- Reference Data ---
@@ -179,6 +180,22 @@ async def complete_order(
     )
 
 
+@app.get("/orders/returns/pending", tags=["Orders"])
+async def get_pending_returns(
+    page_number: int = 0,
+    page_size: int = 50,
+    api: KaspiMerchantAPI = Depends(get_api),
+):
+    return await api.get_return_requests(page_number=page_number, page_size=page_size)
+
+
+@app.post("/orders/{order_id}/accept-return", tags=["Orders"])
+async def accept_return(
+    order_id: str, body: OrderActionRequest, api: KaspiMerchantAPI = Depends(get_api)
+):
+    return await api.accept_return(order_id=order_id, order_code=body.order_code)
+
+
 @app.post("/orders/{order_id}/cancel", tags=["Orders"])
 async def cancel_order(
     order_id: str, body: CancelOrderRequest, api: KaspiMerchantAPI = Depends(get_api)
@@ -238,3 +255,11 @@ async def clearing_reference():
             k: v.value for k, v in SALES_PAYMENT_TYPE_TO_RAIL.items()
         },
     }
+
+
+# --- SLA & Ban-Risk Quality Analytics ---
+
+
+@app.post("/analytics/sla-health", response_model=SlaHealthReport, tags=["SLA & Quality"])
+async def sla_health(payload: SlaHealthRequest):
+    return evaluate_sla_health(payload)
