@@ -1,83 +1,96 @@
 from pydantic import BaseModel
-from typing import Optional, Union
+from typing import Optional
+
 
 class Address(BaseModel):
-    streetName: str
-    streetNumber: str
-    town: str
-    district: Optional[Union[str, None]]
-    building: Optional[Union[str, None]]
-    formattedAddress: str
+    streetName: Optional[str] = None
+    streetNumber: Optional[str] = None
+    town: Optional[str] = None
+    district: Optional[str] = None
+    building: Optional[str] = None
+    formattedAddress: Optional[str] = None
+
 
 class DeliveryAddress(Address):
-    latitude: float
-    longitude: float
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
 
 class CityAttributes(BaseModel):
     code: str
     name: str
-    active: bool
+    active: bool = True
+
 
 class ProductAttributes(BaseModel):
     code: str
     name: str
-    manufacturer: str
+    manufacturer: Optional[str] = None
+
 
 class PointOfServiceAttributes(BaseModel):
     displayName: str
-    address: Address
+    address: Optional[Address] = None
+
 
 class ReviewAttributes(BaseModel):
     rating: int
-    comment: str
-    userName: str
+    comment: Optional[str] = None
+    userName: Optional[str] = None
+
 
 class OrderEntryAttributes(BaseModel):
     entryNumber: int
     quantity: int
     totalPrice: float
-    deliveryCost: float
-    basePrice: float
+    deliveryCost: Optional[float] = 0.0
+    basePrice: Optional[float] = None
+
 
 class Customer(BaseModel):
     id: str
-    name: str
-    firstName: str
-    lastName: str
-    cellPhone: str
+    name: Optional[str] = None
+    firstName: Optional[str] = None
+    lastName: Optional[str] = None
+    cellPhone: Optional[str] = None
+
 
 class KaspiDelivery(BaseModel):
-    waybill: str
-    courierTransmissionDate: int
-    courierTransmissionPlanningDate: int
+    waybill: Optional[str] = None
+    courierTransmissionDate: Optional[int] = None
+    courierTransmissionPlanningDate: Optional[int] = None
+    express: Optional[bool] = None
+    returnedToWarehouse: Optional[bool] = None
+    firstMileCourier: Optional[str] = None
+
 
 class OrderAttributes(BaseModel):
     state: str
     status: str
     code: str
     totalPrice: float
-    customer: Customer
-    signatureRequired: bool
-    preOrder: bool
-    express: bool
-    returnedToWarehouse: bool
-    deliveryMode: str
-    isKaspiDelivery: bool
-    latitude: float
-    longitude: float
-    apartment: str
-    deliveryAddress: DeliveryAddress
-    kaspiDelivery: KaspiDelivery
-    creditTerm: int
-    paymentMode: str
-    creationDate: int
-    approvedByBankDate: int
-    plannedDeliveryDate: int
-    reservationDate: int
-    courierTransmissionPlanningDate: int
-    courierTransmissionDate: int
-    deliveryCost: float
-    deliveryCostForSeller: float
-    waybill: str
-    waybillNumber: str
-    category: str
+    customer: Optional[Customer] = None
+    signatureRequired: Optional[bool] = False
+    preOrder: Optional[bool] = False
+    express: Optional[bool] = False
+    returnedToWarehouse: Optional[bool] = False
+    deliveryMode: Optional[str] = None
+    isKaspiDelivery: Optional[bool] = False
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    apartment: Optional[str] = None
+    deliveryAddress: Optional[DeliveryAddress] = None
+    kaspiDelivery: Optional[KaspiDelivery] = None
+    creditTerm: Optional[int] = None
+    paymentMode: Optional[str] = None
+    creationDate: Optional[int] = None
+    approvedByBankDate: Optional[int] = None
+    plannedDeliveryDate: Optional[int] = None
+    reservationDate: Optional[int] = None
+    courierTransmissionPlanningDate: Optional[int] = None
+    courierTransmissionDate: Optional[int] = None
+    deliveryCost: Optional[float] = None
+    deliveryCostForSeller: Optional[float] = None
+    waybill: Optional[str] = None
+    waybillNumber: Optional[str] = None
+    category: Optional[str] = None

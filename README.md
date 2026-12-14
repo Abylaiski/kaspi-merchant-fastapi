@@ -1,76 +1,72 @@
-# Kaspi.kz Merchant API Client
+# Kaspi.kz Merchant & Pay FastAPI Client (v2.0)
 
-Это проект для работы с API Kaspi.kz на Python с использованием FastAPI. Он позволяет автоматизировать управление заказами, получать данные о товарах и обрабатывать отзывы покупателей.
+Асинхронный FastAPI-сервис и Python SDK для интеграции с реальной экосистемой **Kaspi Магазина** и **Kaspi Pay**:
+- **Kaspi Merchant API v2** (`https://kaspi.kz/shop/api/v2`, формат `application/vnd.api+json`, аутентификация `X-Auth-Token`)
+- **Асинхронный XML-прайс (`kaspishopping.xsd`)** с защитой от оверселла (`safety_buffer`)
+- **Локальный HTTPS API терминала Kaspi Smart POS (`:8080`)** с `actualize` и проверкой возврата на исходный платёжный рельс
+- **Сверка клиринга Kaspi Pay** по реальным кодам КНП трёх юрлиц (`190`, `851`, `858`, `421`, `841`, `342`) и классификация всех 10 типов оплаты из `pay.kaspi.kz/sales` по 4 платёжным рельсам
 
-## Возможности
+---
 
-- Получение списка городов и точек выдачи.
-- Работа с заказами:
-  - Загрузка заказов по фильтрам.
-  - Поиск заказов по коду.
-  - Просмотр позиций заказов.
-- Информация о товарах, связанных с заказами.
-- Сбор и анализ отзывов клиентов.
+## Архитектура интеграции
 
-## Кому может быть полезен
+```mermaid
+flowchart LR
+    ERP["1С / МойСклад / CRM"] --> API["kaspi-merchant-fastapi"]
+    API -->|"REST JSON:API + X-Auth-Token"| MC["kaspi.kz/shop/api/v2/orders"]
+    API -->|"XML Feed (kaspishopping.xsd)"| FEED["Парсер каталога mc.shop.kaspi.kz"]
+    API -->|"Local HTTPS :8080 (accessToken)"| POS["Kaspi Smart POS (LAN)"]
+    PAY["pay.kaspi.kz/account (КНП 190/851/858/421)"] -->|"Сверка выписки"| API
+```
 
-Этот проект разработан для продавцов, работающих на Kaspi.kz, которым важно:
-- Автоматизировать обработку заказов.
-- Интегрировать данные с Kaspi в свои системы (например, CRM).
-- Быстро получать аналитику по отзывам и товарам.
+---
 
-## Как запустить
+## Что исправлено и добавлено в v2.0
 
-1. Клонируйте репозиторий и перейдите в директорию:
+1. **Исправлена спецификация Kaspi Merchant API v2 (`kaspi_merchant/api.py`):**
+   - Заменён неверный `Authorization: Bearer` на реальный **`X-Auth-Token`** и `Content-Type: application/vnd.api+json`.
+   - Пагинация `page[number]` переведена на 0-индексацию (`ge=0`), как требует Kaspi API.
+   - Добавлены отсутствующие методы `get_orders`, `get_order_by_order_code`, `get_order_entries`, `get_order_entry`, `get_entry_product`, `get_entry_point_of_service`, `accept_order`, `assemble_order` (`numberOfSpace`), `complete_order` (`X-Security-Code` / `X-Send-Code`), `cancel_order`, `get_product`, `get_reviews`.
+   - Подключён единый `httpx.AsyncClient` через FastAPI `lifespan` (без утечки соединений) и корректный `JSONResponse` обработчик ошибок.
+2. **Генератор XML-прайса (`kaspi_merchant/xml_feed.py`, `POST /feed/xml`):**
+   - Генерирует валидный `<kaspi_catalog>` по схеме `http://kaspi.kz/kaspishopping.xsd` (`storeId`, `stockCount`, `cityprices`).
+   - Поддерживает `safety_buffer` для защиты от оверселла в промежутках между polling-заборами XML.
+3. **Клиент Kaspi Smart POS (`kaspi_merchant/smart_pos.py`):**
+   - Локальный HTTPS-клиент к терминалу на порту `:8080` (`register`, `create_payment`, `get_status`, `actualize` для защиты от двойного списания, `refund` с проверкой совпадения платёжного рельса).
+4. **Клиринг и эквайринг Kaspi Pay (`kaspi_merchant/clearing.py`, `POST /clearing/reconcile`, `GET /clearing/reference`):**
+   - Раскладка выписки `pay.kaspi.kz/account` по трём юрлицам: **АО «KASPI BANK»** (`190`, `421`, `841`), **ТОО «Kaspi Pay»** (`851`), **АО «Kaspi.kz»** (`858`).
+   - Расчёт чистой выручки и эффективной комиссии + маппинг 10 типов оплаты из `pay.kaspi.kz/sales` в 4 рельса (`CLOSED_LOOP_ON_US`, `BIOMETRIC_ALAQAN`, `INTERBANK_QR_NBK`, `OPEN_LOOP_IPS_CARD`).
+
+---
+
+## Быстрый старт
 
 ```bash
-git clone https://github.com/yourname/kaspi-merchant-fastapi.git
+git clone https://github.com/Abylaiski/kaspi-merchant-fastapi.git
 cd kaspi-merchant-fastapi
-```
-
-2. Создайте виртуальное окружение и активируйте его:
-
-```bash
 python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-```
-
-3. Установите зависимости:
-
-```bash
+venv\Scripts\activate  # Linux/macOS: source venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env
 ```
 
-4. Добавьте файл `.env` с вашим API токеном:
+Укажите в `.env` токен из Кабинета продавца (`mc.shop.kaspi.kz` -> `Настройки` -> `Токен API`):
 
-```
-AUTH_TOKEN=ваш_токен_от_kaspi
+```env
+AUTH_TOKEN=ваш_x_auth_token
 ```
 
-5. Запустите сервер:
+Запуск сервера и автотестов:
 
 ```bash
 uvicorn kaspi_merchant.main:app --reload
+pytest -v
 ```
 
-6. Перейдите по адресу:
-   - http://127.0.0.1:8000/docs - интерактивная документация.
+Документация Swagger UI: `http://127.0.0.1:8000/docs`
 
-## Что внутри
-
-- Асинхронный HTTP-клиент.
-- Поддержка фильтрации и enum для запросов.
-- Кэширование часто запрашиваемых данных (например, города).
-- Поддержка .env для безопасного хранения токенов.
-
-## Стек технологий
-
-- Python 3.9+
-- FastAPI
-- httpx
-- Pydantic
-- python-dotenv
+---
 
 ## Лицензия
 
-Этот проект создан для личного использования и не связан с Kaspi.kz.
+Open-source проект для автоматизации работы мерчантов. Не является официальным продуктом Kaspi.kz.
